@@ -1,0 +1,312 @@
+; ===========================
+; NESASM things, I think
+; ===========================
+
+	.inesprg 1   ; 1x 16KB PRG code
+	.ineschr 1   ; 1x  8KB CHR data
+	.inesmap 0   ; mapper 0 = NROM, no bank swapping
+	.inesmir 1   ; background mirroring
+
+; ===========================
+; Defines
+; ===========================
+
+JOYPAD_1_STATE = $10
+JOYPAD_2_STATE = $11
+PLAYER_XPOS = $12
+PLAYER_YPOS = $13
+SHOOT_COOLDOWN = $14
+; Enemy position is hardcoded for now
+ENEMY_XPOS = $15
+ENEMY_YPOS = $16
+NMI_DONE = $0100
+
+; PPU Registers
+PPU_CTRL = $2000
+PPU_MASK = $2001
+PPU_STATUS = $2002
+OAM_ADDR = $2003
+PPU_ADDR = $2006
+PPU_DATA = $2007
+OAM_DMA = $4014
+
+PALETTE_BG_HI = $3F
+PALETTE_BG_LO = $00
+PALETTE_SPR_HI = $3F
+PALETTE_SPR_LO = $10
+
+SPR_ATTR_HI = $02
+SPR_ATTR_LO = $00
+
+JOYPAD_1 = $4016
+JOYPAD_2 = $4017
+
+BUTTON_A      = 1 << 7
+BUTTON_B      = 1 << 6
+BUTTON_SELECT = 1 << 5
+BUTTON_START  = 1 << 4
+BUTTON_UP     = 1 << 3
+BUTTON_DOWN   = 1 << 2
+BUTTON_LEFT   = 1 << 1
+BUTTON_RIGHT  = 1 << 0
+
+; ===========================
+; Code start
+; ===========================
+
+	.bank 0
+	.org $C000
+Reset:
+	SEI          ; disable IRQs
+	CLD          ; disable decimal mode
+	LDX #$40
+	STX $4017    ; disable APU frame IRQ
+	LDX #$FF
+	TXS          ; Set up stack
+	INX          ; now X = 0
+	STX $2000    ; disable NMI
+	STX $2001    ; disable rendering
+	STX $4010    ; disable DMC IRQs
+
+; First wait for vblank to make sure PPU is ready
+VBlankWaitFirst:
+	BIT PPU_STATUS
+	BPL VBlankWaitFirst
+
+; While we wait, we might as well clear the RAM so it is in a known state. On cold boot the RAM is
+; essentially random/hardware specific and on a reset it is left unchanged from the previous run.
+ClearMemoryLoop:
+	LDA #$00
+	STA $0000, x
+	STA $0100, x
+	STA $0200, x
+	STA $0400, x
+	STA $0500, x
+	STA $0600, x
+	STA $0700, x
+	LDA #$FE
+	STA $0300, x
+	INX
+	BNE ClearMemoryLoop
+
+; Second wait for vblank, PPU is ready after this
+VBlankWaitSecond:
+	BIT PPU_STATUS
+	BPL VBlankWaitSecond
+
+; ===========================
+; The PPU is ready and the program starts here
+; ===========================
+
+; Setup PPU to accept palettes.
+	lda PPU_STATUS
+	lda #PALETTE_BG_HI
+	sta PPU_ADDR
+	lda #PALETTE_BG_LO
+	sta PPU_ADDR
+	
+; Start loading palettes
+	ldx #$00
+LoadPalettesLoop:
+	lda PaletteData, x
+	sta PPU_DATA
+	inx
+	; 32 loops, the PPU advances the address written to automatically so this fills both palettes.
+	cpx #$20
+	bne LoadPalettesLoop
+
+; Setup sprites
+
+LoadSprites:
+	ldx #$00
+LoadSpritesLoop:
+	lda Sprites,x
+	sta $0200,x
+	inx
+	cpx #$14
+	bne LoadSpritesLoop
+
+	lda $0200
+	sta PLAYER_YPOS
+	lda $0203
+	sta PLAYER_XPOS
+
+	; Enable NMI
+	lda #%10000000
+	sta PPU_CTRL
+
+	; Enable Sprites
+	lda #%00010000
+	sta PPU_MASK
+
+; Game Loop
+GameLoop:
+	lda #0
+	sta NMI_DONE
+
+	jsr MovePlayer
+	jsr Shoot
+
+Forever:
+	lda #1
+	cmp NMI_DONE
+	beq GameLoop
+	; Wait for the next frame to be drawn so we can continue execution
+	jmp Forever
+
+; ===========================
+; Moves the player sprite around the screen, very basic in its implementation and doesn't
+; handle multiple directions being pressed at once (it applies all held directions).
+; Invalidates registers A, X and Y.
+; ===========================
+
+MovePlayer:
+	ldx PLAYER_XPOS
+	ldy PLAYER_YPOS
+; Check Right
+	lda JOYPAD_1_STATE
+	and #BUTTON_RIGHT
+	beq MoveCheckLeft
+	inx
+MoveCheckLeft:
+	lda JOYPAD_1_STATE
+	and #BUTTON_LEFT
+	beq MoveCheckUp
+	dex
+MoveCheckUp:
+	lda JOYPAD_1_STATE
+	and #BUTTON_UP
+	beq MoveCheckDown
+	dey
+MoveCheckDown:
+	lda JOYPAD_1_STATE
+	and #BUTTON_DOWN
+	beq MoveCheckReturn
+	iny
+MoveCheckReturn:
+	sty PLAYER_YPOS
+	sty $0200
+	stx PLAYER_XPOS
+	stx $0203
+	rts
+
+; ===========================
+; Shoot
+; ===========================
+
+Shoot:
+	lda JOYPAD_1_STATE
+	and #BUTTON_B
+	beq DoShoot
+	rts
+DoShoot:
+	rts
+
+; ===========================
+; Controller polling subroutine
+; Controller(s) are read by setting $4016 to 1 and then to 0 to latch the input. Then we read
+; the bits one-by-one to see what the controller state is. The state of the controller is
+; stored in JOYPAD_1_STATE and JOYPAD_2_STATE which other parts of the code can use to check 
+; controller state without polling.
+; ===========================
+
+PollControllers:
+	lda #$01
+	sta JOYPAD_1
+	; Store 1 in the state, this will be the signal for the BCC to stop the loop.
+	sta JOYPAD_1_STATE
+	sta JOYPAD_2_STATE
+	lda #$00
+	sta JOYPAD_1
+
+PollJoypad1Loop:
+	; We read controller input one bit at a time, so at most we have a 00000001 here.
+	lda JOYPAD_1
+	; Logical Shift Right puts that bit into the carry so if carry is set, button was down.
+	lsr a
+	; Rotate Left will take the carry bit and shift it into the state variable.
+	rol JOYPAD_1_STATE
+	bcc PollJoypad1Loop
+
+PollJoypad2Loop:
+	lda JOYPAD_2
+	lsr a
+	rol JOYPAD_2_STATE
+	bcc PollJoypad2Loop
+
+	; Return from PollControllers
+	rts
+
+; ===========================
+; Non-maskable Interrupt
+; ===========================
+
+NMI:
+	; Push registers onto the stack so they are left unchanged during the NMI.
+	pha
+	txa
+	pha
+	tya
+	pha
+
+	; Load Sprites
+	lda #$00
+	sta OAM_ADDR
+	lda #$02
+	sta OAM_DMA
+
+	jsr PollControllers
+
+	; Store a 1 in NMI_DONE so the main loop know we are done with this frame.
+	lda #1
+	sta NMI_DONE
+
+	; Pull the registers from the stack, reverse order from the push at the start.
+	pla
+	tay
+	pla
+	tax
+	pla
+
+	; Return from NMI
+	rti
+
+; ===========================
+; Data
+; ===========================
+
+; ===========================
+	.bank 1
+	.org $E000     ; first of the three vectors starts here
+; ===========================
+
+PaletteData:
+	; Background palette data
+	.db $0F, $2D, $00, $0F, $0F, $35, $36, $37, $0F, $39, $3A, $3B, $0F, $3D, $3E, $0F
+	; Sprite palette data
+	.db $0F, $17, $30, $39, $0F, $2D, $1C, $22, $0F, $1C, $15, $14, $0F, $02, $38, $3C
+
+Sprites:
+PlayerSprite:
+	.db $80, $00, $00, $80
+EnemySprites:
+	.db $90, $02, %00000001, $90
+	.db $90, $02, %01000001, $98
+	.db $98, $12, %00000001, $90
+	.db $98, $12, %01000001, $98
+
+	; The 6502 expects these vectors at the end of the adressable memory.
+	.org $FFFA
+	; when an NMI happens (once per frame if enabled) the processor will jump to the label NMI:
+	.dw NMI
+	; when the processor first turns on or is reset, it will jump to the label Reset:
+	.dw Reset
+	; external interrupt IRQ is not used in this tutorial
+	.dw 0
+
+; ===========================
+	.bank 2
+; ===========================
+	.org $0000
+	; includes 8KB graphics file
+	.incbin "char.chr"
