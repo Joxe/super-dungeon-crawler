@@ -137,7 +137,7 @@ LoadSpritesLoop:
 	; |+-------- PPU master/slave select
 	; |          (0: read backdrop from EXT pins; 1: output color on EXT pins)
 	; +--------- Vblank NMI enable (0: off, 1: on)
-	lda #%10000000
+	lda #%10010000
 	sta PPU_CTRL
 
 	; Enable Sprites, enable background
@@ -316,5 +316,5 @@ BackgroundTiles:
 ; ===========================
 	.org $0000
 	; includes 8KB graphics file
-	.incbin "char.chr"
-	.incbin "char_2.chr"
+	.incbin "sprite.chr"
+	.incbin "bg_char.chr"
