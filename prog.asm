@@ -23,6 +23,34 @@ NMI_DONE = $0100
 
 	.include "ppu_defines.asm"
 
+; Room header
+; Each side of the room has 2 bits for doors. 00 00 00 00
+;	00 means no door
+;	01 means the right side has a door (clockwise around the room)
+;	10 means the left side has a door (clockwise around the room)
+;	11 means something, maybe big door? TODO
+ROOM_EXITS = $0400
+
+; Holds the upper two corners of a room, one nibble each.
+; 	1111 0000 is the layout of the upper left corner
+; 	0000 1111 is the layout of the upper right corner
+ROOM_CORNERS_UP = $0401
+
+; Holds the lower two corners of a room, one nibble each.
+; 	1111 0000 is the layout of the lower left corner
+; 	0000 1111 is the layout of the lower right corner
+ROOM_CORNERS_DOWN = $0402
+
+; Holds the enemy layout for the room. Most significant nibble is the strength
+; of the enemies and the least significant nibble is the amount.
+ROOM_ENEMIES = $0403
+
+; The following 24 bytes are the rows in order of top-left, top-right, bottom-left
+; and bottom-right. In the zero-page because this is most likely what we will use for the
+; collision detection of a lot of things.
+ROOM_LAYOUT = $20
+
+; Memory locations to poll for controller input.
 JOYPAD_1 = $4016
 JOYPAD_2 = $4017
 
@@ -61,18 +89,21 @@ VBlankWaitFirst:
 ; While we wait, we might as well clear the RAM so it is in a known state. On cold boot the RAM is
 ; essentially random/hardware specific and on a reset it is left unchanged from the previous run.
 ClearMemoryLoop:
-	LDA #$00
-	STA $0000, x
-	STA $0100, x
-	STA $0200, x
-	STA $0400, x
-	STA $0500, x
-	STA $0600, x
-	STA $0700, x
-	LDA #$FE
-	STA $0300, x
-	INX
-	BNE ClearMemoryLoop
+	lda #$00
+	sta $0000, x
+	sta $0100, x
+	sta $0200, x
+	sta $0400, x
+	sta $0500, x
+	sta $0600, x
+	sta $0700, x
+	; Not sure why this part of memory is set to $FE. This might be for the audio chip?
+	; The NES Dev Wiki says 'Variables used by sound player, and possibly other variables'
+	; on their typical memory map sample.
+	lda #$FE
+	sta $0300, x
+	inx
+	bne ClearMemoryLoop
 
 ; Second wait for vblank, PPU is ready after this
 VBlankWaitSecond:
@@ -286,9 +317,22 @@ NMI:
 
 PaletteData:
 	; Background palette data
-	.db $0F, $2D, $00, $0F, $0F, $35, $36, $37, $0F, $39, $3A, $3B, $0F, $3D, $3E, $0F
+	.db $0F, $3D, $2D, $30, $0F, $35, $36, $37, $0F, $39, $3A, $3B, $0F, $3D, $3E, $0F
 	; Sprite palette data
 	.db $0F, $17, $30, $39, $0F, $2D, $1C, $22, $0F, $1C, $15, $14, $0F, $02, $38, $3C
+
+TextLife:
+	; Spells "LIFE"
+	.db $15, $12, $0F, $0E
+TextMana:
+	; Spells "MANA"
+	.db $16, $0A, $17, $0A
+CornerOut:
+	.db $30, $31, $32, $33
+Walls:
+	.db $34, $35, $36, $37
+CornerIn:
+	.db $40, $41, $42, $43
 
 Sprites:
 PlayerSprite:
@@ -316,5 +360,4 @@ BackgroundTiles:
 ; ===========================
 	.org $0000
 	; includes 8KB graphics file
-	.incbin "sprite.chr"
-	.incbin "bg_char.chr"
+	.incbin "char.chr"
