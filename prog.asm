@@ -9,6 +9,13 @@
 
 ; ===========================
 ; Defines
+; Bytes $00 to $0F are in-functions scratch memory. If you call JSR expect all data in there to be invalidated
+; so make sure that you save any data you want to keep before calling a function. You can of course skip this
+; step if you know for sure that the subroutine won't modify the memory values but you take the consequences.
+;
+; To reduce boilerplate code in every subroutine you are not required to maintain the A, X and Y registers.
+; Some might still do that if it makes sense for the subroutine but generally any larger subroutine are free
+; to use registers however they want.
 ; ===========================
 
 JOYPAD_1_STATE = $10
@@ -19,7 +26,6 @@ SHOOT_COOLDOWN = $14
 ; Enemy position is hardcoded for now
 ENEMY_XPOS = $15
 ENEMY_YPOS = $16
-NMI_DONE = $0100
 
 	.include "ppu_defines.asm"
 
@@ -45,10 +51,20 @@ ROOM_CORNERS_DOWN = $0402
 ; of the enemies and the least significant nibble is the amount.
 ROOM_ENEMIES = $0403
 
-; The following 24 bytes are the rows in order of top-left, top-right, bottom-left
-; and bottom-right. In the zero-page because this is most likely what we will use for the
-; collision detection of a lot of things.
-ROOM_LAYOUT = $20
+; ^
+; Leave some space for more header stuff.
+; v
+
+; The current room layout (the tiles themselves) are loaded into these memory locations.
+; Rooms are stored in row order, left to right, top to bottom. Each bit refers to 4 tiles and the background
+; generation will use this data to actually create the tiles.
+ROOM_LAYOUT = $0410
+; |
+; V
+; 24 bytes until $0427
+
+; The NMI writes a 1 into this memory location when it's done so we know we can move on the next frame.
+NMI_DONE = $0500
 
 ; Memory locations to poll for controller input.
 JOYPAD_1 = $4016
@@ -149,8 +165,11 @@ LoadSpritesLoop:
 	lda $0203
 	sta PLAYER_XPOS
 
-	; Load the predetermined background. This is going to be a function later which builds the correct background.
-	.include "background.asm"
+	jsr DrawUserInterface
+
+	; Set up the background, this should probably be moved at some point. We want to know if we *should*
+	; update the background and then call this during the game loop.
+	jsr DrawBackground
 
 	; Enable NMI, sprites from pattern 0, background from pattern 1
 	; 7  bit  0
@@ -187,6 +206,9 @@ LoadSpritesLoop:
 	lda #%00011110
 	sta PPU_MASK
 
+	; TODO Should be at a good location at some point
+	jsr SR_GenBG
+
 ; Game Loop
 GameLoop:
 	lda #0
@@ -194,12 +216,12 @@ GameLoop:
 
 	jsr MovePlayer
 
-Forever:
+WaitForNMI:
 	lda #1
 	cmp NMI_DONE
-	beq GameLoop
+	bne WaitForNMI
 	; Wait for the next frame to be drawn so we can continue execution
-	jmp Forever
+	jmp GameLoop
 
 ; ===========================
 ; Moves the player sprite around the screen, very basic in its implementation and doesn't
@@ -273,6 +295,20 @@ PollJoypad2Loop:
 	rts
 
 ; ===========================
+; Update the background by calling 'jsr LoadBackground'
+; ===========================
+
+	.include "background.asm"
+
+; ===========================
+; Updates the user interface to match the current state of the player.
+; ===========================
+
+	.include "user_interface.asm"
+
+	.include "generate_background.asm"
+
+; ===========================
 ; Non-maskable Interrupt
 ; ===========================
 
@@ -312,7 +348,7 @@ NMI:
 
 ; ===========================
 	.bank 1
-	.org $E000     ; first of the three vectors starts here
+	.org $E000
 ; ===========================
 
 PaletteData:
@@ -333,6 +369,24 @@ Walls:
 	.db $34, $35, $36, $37
 CornerIn:
 	.db $40, $41, $42, $43
+
+; ===========================
+; The various corners of rooms. Each is 6 bytes long so you can refer to them with 'lda FieldQuadrants, x'
+; where X is a multiple of 6.
+; ===========================
+
+FieldQuadrants:
+FieldQuadrant_0:
+	.db %11111111
+	.db %10000000
+	.db %10000000
+	.db %10000000
+	.db %10000000
+	.db %10000000
+
+; ===========================
+; Sprites?
+; ===========================
 
 Sprites:
 PlayerSprite:
@@ -357,7 +411,8 @@ BackgroundTiles:
 
 ; ===========================
 	.bank 2
-; ===========================
 	.org $0000
+; ===========================
+
 	; includes 8KB graphics file
 	.incbin "char.chr"
