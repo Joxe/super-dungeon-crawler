@@ -97,11 +97,11 @@ GenRoom_StoreRoom:
 	lda #%00000010
 	and ROOM_FLIP_FLAG
 	; We are checking one flag only, so we can rely on the Zero flag from the AND instruction.
-	beq GenRoom_DecrementY
+	beq GenRoom_IncrementY
 	dey
 	dey
 	jmp GenRoom_CompareRows
-GenRoom_DecrementY:
+GenRoom_IncrementY:
 	iny
 	iny
 GenRoom_CompareRows
