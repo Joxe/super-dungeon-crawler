@@ -207,7 +207,7 @@ LoadSpritesLoop:
 	sta PPU_MASK
 
 	; TODO Should be at a good location at some point
-	jsr SR_GenBG
+	jsr SR_GenerateRoom
 
 ; Game Loop
 GameLoop:
